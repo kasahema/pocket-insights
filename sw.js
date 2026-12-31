@@ -1,4 +1,4 @@
-const CACHE_NAME = "pocket-insights-shell-v4";
+const CACHE_NAME = "pocket-insights-shell-v5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

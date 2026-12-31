@@ -715,6 +715,56 @@ textarea {
   word-break: break-word;
 }
 
+.learned-stats {
+  margin-top: 6px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.sheet-teach-btn {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.row-item.tx-clickable {
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.row-item.tx-clickable:active {
+  background: var(--surface-subtle);
+}
+
+.chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+
+.cat-chip {
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.cat-chip.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .cat-chip.active { color: #042f2e; }
+}
+
 .hidden {
   display: none !important;
 }

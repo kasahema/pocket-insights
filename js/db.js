@@ -4,7 +4,7 @@
  */
 
 const DB_NAME = "pocket_insights_local_v1";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -25,6 +25,10 @@ function openDB() {
       if (!db.objectStoreNames.contains("settings")) {
         db.createObjectStore("settings", { keyPath: "key" });
       }
+      if (!db.objectStoreNames.contains("feedback_vectors")) {
+        const fbStore = db.createObjectStore("feedback_vectors", { keyPath: "id" });
+        fbStore.createIndex("type", "type", { unique: false });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -44,6 +48,23 @@ async function runTx(storeName, mode, fn) {
 
 export async function saveTransaction(record) {
   return runTx("transactions", "readwrite", (store) => store.put(record));
+}
+
+export async function updateTransactionCategory(id, newCategory) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("transactions", "readwrite");
+    const store = tx.objectStore("transactions");
+    const getReq = store.get(id);
+    getReq.onsuccess = () => {
+      if (getReq.result) {
+        getReq.result.category = newCategory;
+        store.put(getReq.result);
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 export async function getAllTransactions() {
@@ -82,6 +103,15 @@ export async function markActionDone(id) {
   });
 }
 
+export async function saveFeedbackVector(entry) {
+  return runTx("feedback_vectors", "readwrite", (store) => store.put(entry));
+}
+
+export async function getFeedbackVectors(type = null) {
+  const all = (await runTx("feedback_vectors", "readonly", (store) => store.getAll())) || [];
+  return type ? all.filter((x) => x.type === type) : all;
+}
+
 export async function getSetting(key, fallback = null) {
   const row = await runTx("settings", "readonly", (store) => store.get(key));
   return row ? row.value : fallback;
@@ -92,15 +122,17 @@ export async function setSetting(key, value) {
 }
 
 export async function exportAllData() {
-  const [transactions, actionItems] = await Promise.all([
+  const [transactions, actionItems, feedbackVectors] = await Promise.all([
     getAllTransactions(),
     getAllActionItems(),
+    getFeedbackVectors(),
   ]);
   return {
     exportedAt: new Date().toISOString(),
-    version: 1,
+    version: 2,
     transactions,
     actionItems,
+    feedbackVectors,
   };
 }
 
@@ -115,11 +147,17 @@ export async function importAllData(payload) {
       await runTx("action_items", "readwrite", (store) => store.put(item));
     }
   }
+  if (Array.isArray(payload.feedbackVectors)) {
+    for (const fb of payload.feedbackVectors) {
+      await saveFeedbackVector(fb);
+    }
+  }
 }
 
 export async function clearAllData() {
   await runTx("transactions", "readwrite", (store) => store.clear());
   await runTx("action_items", "readwrite", (store) => store.clear());
+  await runTx("feedback_vectors", "readwrite", (store) => store.clear());
 }
 
 /** Exact numeric aggregations (never delegated to AI). */

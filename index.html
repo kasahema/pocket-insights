@@ -172,6 +172,7 @@
               <div>
                 <strong>all-MiniLM-L6-v2 (~23 MB)</strong>
                 <p class="helper-text" id="model-status">Using instant local vectorizer (0 MB). Load MiniLM for deeper semantic search.</p>
+                <p class="helper-text learned-stats" id="learned-stats">Personal memory: 0 email patterns · 0 merchant categories</p>
               </div>
             </div>
             <button id="btn-load-minilm" class="btn primary" type="button">Download &amp; Enable MiniLM On-Device</button>
@@ -241,6 +242,20 @@
           <button id="sheet-btn-close" class="btn secondary" type="button">Close</button>
           <button id="sheet-btn-done" class="btn primary" type="button">Mark as Done</button>
         </div>
+        <button id="sheet-btn-not-actionable" class="btn danger sheet-teach-btn" type="button">
+          Not Actionable (Teach AI to Hide Similar)
+        </button>
+      </div>
+    </div>
+
+    <!-- Transaction Category Learning Sheet -->
+    <div id="category-sheet-backdrop" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cat-sheet-title">
+      <div class="sheet-card">
+        <div class="sheet-handle"></div>
+        <h3 id="cat-sheet-title" class="sheet-title">Change Category</h3>
+        <p class="helper-text" id="cat-sheet-sub">Picking a category teaches your phone to auto-tag similar merchants locally.</p>
+        <div id="cat-chip-grid" class="chip-grid"></div>
+        <button id="cat-sheet-close" class="btn secondary sheet-teach-btn" type="button">Cancel</button>
       </div>
     </div>
 

@@ -69,9 +69,31 @@ export async function embedText(text) {
   return fastLocalVector(cleaned, 128);
 }
 
-export async function predictCategoryWithEmbedding(text, currentCategory) {
-  if (currentCategory && currentCategory !== "Other") return currentCategory;
+export const CATEGORIES = Object.keys(CATEGORY_SEEDS).concat(["Other"]);
+
+export async function predictCategoryWithEmbedding(text, currentCategory, personalCategoryVectors = []) {
   const vec = await embedText(text);
+
+  // 1. Personal few-shot k-NN override (user's own recategorizations always win when close)
+  if (personalCategoryVectors.length && vec.length) {
+    let bestPersonalCat = null;
+    let bestPersonalScore = mode === "minilm" ? 0.56 : 0.40;
+
+    for (const fb of personalCategoryVectors) {
+      let fbVec = fb.embedding;
+      if (!Array.isArray(fbVec) || fbVec.length !== vec.length) {
+        fbVec = await embedText(fb.text);
+      }
+      const score = cosineSimilarity(vec, fbVec);
+      if (score > bestPersonalScore) {
+        bestPersonalScore = score;
+        bestPersonalCat = fb.label;
+      }
+    }
+    if (bestPersonalCat) return bestPersonalCat;
+  }
+
+  if (currentCategory && currentCategory !== "Other") return currentCategory;
   const protos = await ensureCategoryPrototypes();
 
   let bestCat = "Other";
@@ -85,6 +107,44 @@ export async function predictCategoryWithEmbedding(text, currentCategory) {
     }
   }
   return bestCat;
+}
+
+/**
+ * Personal Few-Shot Email Classifier (Zero-Training On-Device k-NN):
+ * Compares a new email against the user's saved "not_actionable" vs "actionable" examples.
+ * Returns:
+ *   - "suppress": strongly resembles emails the user marked "Not Actionable"
+ *   - "boost": strongly resembles emails the user previously confirmed as real actions
+ *   - "neutral": no strong personal match (fall back to parser)
+ */
+export async function classifyEmailWithPersonalVectors(emailText, personalEmailVectors = []) {
+  if (!personalEmailVectors.length || !emailText) return "neutral";
+  const vec = await embedText(emailText);
+  if (!vec.length) return "neutral";
+
+  let maxSuppress = 0;
+  let maxActionable = 0;
+
+  for (const fb of personalEmailVectors) {
+    let fbVec = fb.embedding;
+    if (!Array.isArray(fbVec) || fbVec.length !== vec.length) {
+      fbVec = await embedText(fb.text);
+    }
+    const score = cosineSimilarity(vec, fbVec);
+    if (fb.label === "not_actionable" && score > maxSuppress) maxSuppress = score;
+    if (fb.label === "actionable" && score > maxActionable) maxActionable = score;
+  }
+
+  const suppressThreshold = mode === "minilm" ? 0.58 : 0.42;
+  const boostThreshold = mode === "minilm" ? 0.64 : 0.50;
+
+  if (maxSuppress >= suppressThreshold && maxSuppress > maxActionable + 0.04) {
+    return "suppress";
+  }
+  if (maxActionable >= boostThreshold && maxActionable > maxSuppress + 0.06) {
+    return "boost";
+  }
+  return "neutral";
 }
 
 export async function semanticSearch(query, transactions, topK = 6) {

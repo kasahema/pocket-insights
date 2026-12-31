@@ -4,15 +4,20 @@ import {
   exportAllData,
   getAllActionItems,
   getAllTransactions,
+  getFeedbackVectors,
   getSetting,
   importAllData,
   markActionDone,
   saveActionItem,
+  saveFeedbackVector,
   saveTransaction,
   setSetting,
+  updateTransactionCategory,
 } from "./db.js";
 import { parseActionItem, parseBankAlert } from "./parser.js";
 import {
+  CATEGORIES,
+  classifyEmailWithPersonalVectors,
   embedText,
   getEmbeddingMode,
   loadMiniLM,
@@ -103,8 +108,9 @@ async function ingestSMS(rawText, source = "sms_manual", timestampMs = Date.now(
   const parsed = parseBankAlert(rawText, source, timestampMs);
   if (!parsed) return null;
 
+  const personalCats = await getFeedbackVectors("tx_category");
   const embedSource = `${parsed.merchant} ${parsed.category} ${parsed.rawText}`;
-  parsed.category = await predictCategoryWithEmbedding(embedSource, parsed.category);
+  parsed.category = await predictCategoryWithEmbedding(embedSource, parsed.category, personalCats);
   parsed.embedding = await embedText(`${parsed.merchant} ${parsed.category} ${parsed.account} ${parsed.rawText}`);
 
   await saveTransaction(parsed);
@@ -119,8 +125,34 @@ async function ingestEmail(email) {
   const tx = await ingestSMS(`${email.subject}\n${email.body}`, "gmail_alert", email.receivedAt || Date.now());
   if (tx) txAdded = true;
 
-  // 2. Parser-only action item check -> only saved when clearly needed
-  const item = parseActionItem(email);
+  // 2. Personal few-shot vector gate + parser-only action item check
+  const personalEmailVectors = await getFeedbackVectors("email_action");
+  const emailText = `${email.sender || ""} ${email.subject || ""} ${email.snippet || ""}`.trim();
+  const verdict = await classifyEmailWithPersonalVectors(emailText, personalEmailVectors);
+
+  if (verdict === "suppress") {
+    return { txAdded, actionAdded: false };
+  }
+
+  let item = parseActionItem(email);
+
+  // If parser didn't match a keyword, but email closely resembles user's past confirmed actions
+  if (!item && verdict === "boost") {
+    item = {
+      id: `act_learned_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      emailId: email.id || `sim_${Date.now()}`,
+      title: email.subject || "Learned Action Item",
+      summary: (email.snippet || email.body || "").slice(0, 160),
+      whatToDo: "Matches past emails you acted on",
+      excerpt: (email.body || email.snippet || "").slice(0, 420),
+      dueDate: null,
+      priority: "medium",
+      sender: email.sender || "Unknown Sender",
+      isDone: false,
+      createdAt: email.receivedAt || Date.now(),
+    };
+  }
+
   if (item) {
     actionAdded = await saveActionItem(item);
   }
@@ -172,6 +204,14 @@ async function syncGmailWithToken(token) {
 async function refreshUI() {
   state.transactions = await getAllTransactions();
   state.actionItems = await getAllActionItems();
+  const feedback = await getFeedbackVectors();
+
+  const emailLearned = feedback.filter((f) => f.type === "email_action").length;
+  const catLearned = feedback.filter((f) => f.type === "tx_category").length;
+  const statsEl = document.getElementById("learned-stats");
+  if (statsEl) {
+    statsEl.textContent = `Personal memory: ${emailLearned} email pattern${emailLearned === 1 ? "" : "s"} · ${catLearned} merchant categor${catLearned === 1 ? "y" : "ies"}`;
+  }
 
   const agg = computeAggregations(state.transactions);
 
@@ -226,13 +266,13 @@ function renderTransactions(transactions, targetId = "transactions-list") {
     return;
   }
 
-  container.innerHTML = transactions
-    .slice(0, 50)
+  const slice = transactions.slice(0, 50);
+  container.innerHTML = slice
     .map((tx) => {
       const isCredit = tx.direction === "credit";
       const sign = isCredit ? "+" : "-";
       return `
-        <div class="row-item">
+        <div class="row-item tx-clickable" data-tx-id="${escapeHtml(tx.id)}">
           <div class="row-main">
             <div class="row-title">${escapeHtml(tx.merchant)}</div>
             <div class="row-sub">${escapeHtml(tx.category)} · ${escapeHtml(tx.account)} · ${escapeHtml(tx.dayKey)}</div>
@@ -241,6 +281,13 @@ function renderTransactions(transactions, targetId = "transactions-list") {
         </div>`;
     })
     .join("");
+
+  container.querySelectorAll("[data-tx-id]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const found = slice.find((t) => t.id === row.dataset.txId);
+      if (found) openCategorySheet(found);
+    });
+  });
 }
 
 function renderActionItems(items) {
@@ -524,11 +571,90 @@ function wireEvents() {
   });
   document.getElementById("sheet-btn-done").addEventListener("click", async () => {
     if (!activeSheetItemId) return;
+    const item = state.actionItems.find((x) => x.id === activeSheetItemId);
     await markActionDone(activeSheetItemId);
+    if (item) await recordEmailFeedback(item, "actionable");
     closeActionSheet();
-    showToast("Marked done");
+    showToast("Marked done — phone learned this action type");
     await refreshUI();
   });
+  document.getElementById("sheet-btn-not-actionable").addEventListener("click", async () => {
+    if (!activeSheetItemId) return;
+    const item = state.actionItems.find((x) => x.id === activeSheetItemId);
+    await markActionDone(activeSheetItemId);
+    if (item) await recordEmailFeedback(item, "not_actionable");
+    closeActionSheet();
+    showToast("Learned! Similar emails will be hidden");
+    await refreshUI();
+  });
+
+  // Category learning bottom sheet controls
+  document.getElementById("cat-sheet-close").addEventListener("click", closeCategorySheet);
+  document.getElementById("category-sheet-backdrop").addEventListener("click", (e) => {
+    if (e.target.id === "category-sheet-backdrop") closeCategorySheet();
+  });
+}
+
+async function recordEmailFeedback(item, label) {
+  const text = `${item.sender || ""} ${item.title || ""} ${item.summary || ""}`.trim();
+  if (!text) return;
+  const embedding = await embedText(text);
+  await saveFeedbackVector({
+    id: `fb_email_${item.emailId || item.id}`,
+    type: "email_action",
+    label,
+    text,
+    embedding,
+    createdAt: Date.now(),
+  });
+}
+
+function openCategorySheet(tx) {
+  const backdrop = document.getElementById("category-sheet-backdrop");
+  document.getElementById("cat-sheet-title").textContent = tx.merchant;
+  document.getElementById("cat-sheet-sub").textContent =
+    `Currently "${tx.category}". Pick the right category to teach your phone locally:`;
+
+  const grid = document.getElementById("cat-chip-grid");
+  grid.innerHTML = CATEGORIES.map(
+    (cat) =>
+      `<button class="cat-chip ${cat === tx.category ? "active" : ""}" data-cat="${escapeHtml(cat)}" type="button">${escapeHtml(cat)}</button>`
+  ).join("");
+
+  grid.querySelectorAll("[data-cat]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const chosen = btn.dataset.cat;
+      await updateTransactionCategory(tx.id, chosen);
+      const learnText = `${tx.merchant} ${tx.rawText || ""}`.trim();
+      const embedding = await embedText(learnText);
+      await saveFeedbackVector({
+        id: `fb_cat_${tx.merchant.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+        type: "tx_category",
+        label: chosen,
+        text: learnText,
+        embedding,
+        createdAt: Date.now(),
+      });
+      closeCategorySheet();
+      await refreshUI();
+      showToast(`Learned: "${tx.merchant}" → ${chosen}`);
+    });
+  });
+
+  backdrop.classList.remove("hidden");
+}
+
+function closeCategorySheet() {
+  document.getElementById("category-sheet-backdrop").classList.add("hidden");
+}
+
+async function reembedFeedbackVectors() {
+  const all = await getFeedbackVectors();
+  for (const fb of all) {
+    if (!fb.text) continue;
+    fb.embedding = await embedText(fb.text);
+    await saveFeedbackVector(fb);
+  }
 }
 
 async function activateMiniLM(isAuto = false) {
@@ -545,9 +671,10 @@ async function activateMiniLM(isAuto = false) {
         : `Loading MiniLM on-device... ${pct}%`;
     });
     await setSetting("minilm_enabled", true);
+    await reembedFeedbackVectors();
     status.textContent = "all-MiniLM-L6-v2 active on-device (auto-loads from phone cache).";
     btn.textContent = "MiniLM Active On-Device";
-    if (!isAuto) showToast("MiniLM ready — will auto-load on start");
+    if (!isAuto) showToast("MiniLM ready — personal memory upgraded");
   } catch (err) {
     btn.disabled = false;
     status.textContent = `Could not load MiniLM (${err.message}). Local vectorizer still active.`;
