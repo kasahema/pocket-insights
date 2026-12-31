@@ -270,15 +270,16 @@ function renderActionItems(items) {
     .map((item) => {
       const prioClass = `priority-${item.priority || "medium"}`;
       const dueHtml = item.dueDate ? ` · <span class="due-tag">Due ${escapeHtml(item.dueDate)}</span>` : "";
+      const shortLine = item.whatToDo || item.summary || "";
       return `
-        <div class="action-row">
+        <div class="action-row" data-open-id="${escapeHtml(item.id)}">
           <button class="check-btn" data-done-id="${escapeHtml(item.id)}" aria-label="Mark done"></button>
           <div class="row-main">
             <div class="action-top">
               <div class="row-title">${escapeHtml(item.title)}</div>
               <span class="priority-pill ${prioClass}">${escapeHtml(item.priority || "medium")}</span>
             </div>
-            <p class="action-summary">${escapeHtml(item.summary)}</p>
+            <p class="action-summary">${escapeHtml(shortLine)}</p>
             <div class="action-meta">${escapeHtml(item.sender)}${dueHtml}</div>
           </div>
         </div>`;
@@ -286,12 +287,57 @@ function renderActionItems(items) {
     .join("");
 
   container.querySelectorAll("[data-done-id]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
       await markActionDone(btn.dataset.doneId);
       showToast("Marked done");
       await refreshUI();
     });
   });
+
+  container.querySelectorAll("[data-open-id]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const found = openItems.find((x) => x.id === row.dataset.openId);
+      if (found) openActionSheet(found);
+    });
+  });
+}
+
+let activeSheetItemId = null;
+
+function openActionSheet(item) {
+  activeSheetItemId = item.id;
+  const backdrop = document.getElementById("action-sheet-backdrop");
+  const prioEl = document.getElementById("sheet-priority");
+  const dueEl = document.getElementById("sheet-due");
+
+  const prio = item.priority || "medium";
+  prioEl.textContent = prio.toUpperCase();
+  prioEl.className = `priority-pill priority-${prio}`;
+
+  if (item.dueDate) {
+    dueEl.textContent = `Due ${item.dueDate}`;
+    dueEl.classList.remove("hidden");
+  } else {
+    dueEl.classList.add("hidden");
+  }
+
+  document.getElementById("sheet-title").textContent = item.title || "Action Required";
+  document.getElementById("sheet-what-to-do").textContent =
+    item.whatToDo || (item.dueDate ? `Take action by ${item.dueDate}` : "Review and take action");
+  document.getElementById("sheet-sender").textContent = item.sender || "Unknown";
+  document.getElementById("sheet-date").textContent = item.createdAt
+    ? new Date(item.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })
+    : "Recent";
+  document.getElementById("sheet-excerpt").textContent =
+    item.excerpt || item.summary || "No additional details.";
+
+  backdrop.classList.remove("hidden");
+}
+
+function closeActionSheet() {
+  activeSheetItemId = null;
+  document.getElementById("action-sheet-backdrop").classList.add("hidden");
 }
 
 // MARK: - Navigation & Events
@@ -469,6 +515,19 @@ function wireEvents() {
     await clearAllData();
     await refreshUI();
     showToast("Local phone database cleared");
+  });
+
+  // Action detail bottom sheet controls
+  document.getElementById("sheet-btn-close").addEventListener("click", closeActionSheet);
+  document.getElementById("action-sheet-backdrop").addEventListener("click", (e) => {
+    if (e.target.id === "action-sheet-backdrop") closeActionSheet();
+  });
+  document.getElementById("sheet-btn-done").addEventListener("click", async () => {
+    if (!activeSheetItemId) return;
+    await markActionDone(activeSheetItemId);
+    closeActionSheet();
+    showToast("Marked done");
+    await refreshUI();
   });
 }
 

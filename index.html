@@ -219,6 +219,31 @@
       </section>
     </main>
 
+    <!-- Action Item Detail Sheet -->
+    <div id="action-sheet-backdrop" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="sheet-card">
+        <div class="sheet-handle"></div>
+        <div class="sheet-badges">
+          <span id="sheet-priority" class="priority-pill priority-medium">MEDIUM</span>
+          <span id="sheet-due" class="sheet-due hidden"></span>
+        </div>
+        <h3 id="sheet-title" class="sheet-title"></h3>
+        <div class="sheet-action-box">
+          <span class="sheet-box-label">Action Needed</span>
+          <strong id="sheet-what-to-do"></strong>
+        </div>
+        <div class="sheet-meta-block">
+          <div><span class="meta-key">From</span> <span id="sheet-sender"></span></div>
+          <div><span class="meta-key">Received</span> <span id="sheet-date"></span></div>
+        </div>
+        <p id="sheet-excerpt" class="sheet-excerpt"></p>
+        <div class="btn-row">
+          <button id="sheet-btn-close" class="btn secondary" type="button">Close</button>
+          <button id="sheet-btn-done" class="btn primary" type="button">Mark as Done</button>
+        </div>
+      </div>
+    </div>
+
     <!-- iOS-Style Bottom Tab Bar -->
     <nav class="tab-bar" aria-label="Primary navigation">
       <button class="tab-btn active" data-tab="spending" type="button">

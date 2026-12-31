@@ -131,17 +131,49 @@ export function parseActionItem(email) {
     combined.includes("action required") ||
     combined.includes("deadline");
 
+  const whatToDo = buildShortActionLine(matchedAction, dueDate, combined);
+  const cleanExcerpt = cleanEmailText(body || snippet).slice(0, 420);
+
   return {
     id: `act_${simpleHash(email.id || subject)}`,
     emailId: email.id || `sim_${Date.now()}`,
     title: subject || "Action Required",
-    summary: snippet || body.slice(0, 140),
+    summary: cleanEmailText(snippet || body).slice(0, 160),
+    whatToDo,
+    excerpt: cleanExcerpt,
     dueDate,
     priority: isHigh ? "high" : "medium",
     sender: email.sender || "Unknown Sender",
     isDone: false,
     createdAt: email.receivedAt || Date.now(),
   };
+}
+
+function buildShortActionLine(trigger, dueDate, lowerText) {
+  const dueSuffix = dueDate ? ` by ${dueDate}` : "";
+  if (["due", "pay before", "pay by", "overdue"].includes(trigger) || lowerText.includes("bill") || lowerText.includes("payment")) {
+    return `Complete payment${dueSuffix}`;
+  }
+  if (trigger === "renewal" || trigger === "expiring") {
+    return `Review and renew${dueSuffix}`;
+  }
+  if (trigger === "please confirm" || trigger === "please reply") {
+    return `Reply or confirm${dueSuffix}`;
+  }
+  if (trigger === "interview" || trigger === "appointment") {
+    return `Check schedule and attend${dueSuffix}`;
+  }
+  if (trigger === "kyc" || trigger === "verify your account" || trigger === "signature required") {
+    return `Complete verification / sign${dueSuffix}`;
+  }
+  return `Review and take action${dueSuffix}`;
+}
+
+function cleanEmailText(str) {
+  return String(str || "")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function quickMerchantCategory(merchant) {
