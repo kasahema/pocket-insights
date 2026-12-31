@@ -19,7 +19,12 @@ import {
   predictCategoryWithEmbedding,
   semanticSearch,
 } from "./embeddings.js";
-import { fetchRecentGmailMessages, requestGmailToken } from "./gmail.js";
+import {
+  consumeGmailRedirectHash,
+  fetchRecentGmailMessages,
+  getCachedGmailToken,
+  startGmailRedirectAuth,
+} from "./gmail.js";
 
 const state = {
   transactions: [],
@@ -53,7 +58,15 @@ async function init() {
   // Handle Apple Shortcuts URL ingest: ?sms=<encoded bank SMS>
   await handleShortcutQueryParam();
 
+  // Handle Google OAuth same-tab redirect return (#access_token=...)
+  const oauthResult = consumeGmailRedirectHash();
   await refreshUI();
+
+  if (oauthResult.error) {
+    showToast(`Gmail sign-in error: ${oauthResult.error}`);
+  } else if (oauthResult.token) {
+    await syncGmailWithToken(oauthResult.token);
+  }
 }
 
 function registerServiceWorker() {
@@ -117,10 +130,20 @@ async function syncGmailNow() {
     return;
   }
 
+  const cached = getCachedGmailToken();
+  if (cached) {
+    await syncGmailWithToken(cached);
+    return;
+  }
+
+  // Same-tab OAuth redirect (reliable on iPhone Safari, Chrome iOS, and Home Screen PWA)
+  startGmailRedirectAuth(clientId);
+}
+
+async function syncGmailWithToken(token) {
   const syncBtn = document.getElementById("btn-quick-sync");
   syncBtn.classList.add("spinning");
   try {
-    const token = await requestGmailToken(clientId);
     const emails = await fetchRecentGmailMessages(token, 25);
 
     let txCount = 0;

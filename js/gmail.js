@@ -1,44 +1,73 @@
 /**
  * Direct-from-browser Gmail read-only client (`gmail.readonly`).
- * Uses Google Identity Services Token Client — no backend server or cloud DB required.
+ * Uses same-tab OAuth 2.0 redirect flow (no popups!) so it works reliably on
+ * iPhone Safari, Chrome iOS, and Home Screen PWAs.
  */
 
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const TOKEN_KEY = "pocket_insights_gmail_token";
+const EXPIRY_KEY = "pocket_insights_gmail_token_exp";
 
-let cachedAccessToken = null;
-let tokenExpiresAt = 0;
+export function getRedirectUri() {
+  return `${window.location.origin}${window.location.pathname}`;
+}
 
-export function requestGmailToken(clientId) {
-  return new Promise((resolve, reject) => {
-    if (cachedAccessToken && Date.now() < tokenExpiresAt - 60_000) {
-      resolve(cachedAccessToken);
-      return;
-    }
-    if (!window.google?.accounts?.oauth2) {
-      reject(new Error("Google Identity Services script has not loaded yet. Check your internet connection."));
-      return;
-    }
-    if (!clientId) {
-      reject(new Error("Enter your Google OAuth Web Client ID in Settings first."));
-      return;
-    }
+export function getCachedGmailToken() {
+  const token = sessionStorage.getItem(TOKEN_KEY);
+  const exp = Number(sessionStorage.getItem(EXPIRY_KEY) || "0");
+  if (token && Date.now() < exp - 60_000) {
+    return token;
+  }
+  return null;
+}
 
-    const tokenClient = window.google.accounts.oauth2.initTokenClient({
-      client_id: clientId,
-      scope: GMAIL_SCOPE,
-      callback: (resp) => {
-        if (resp.error) {
-          reject(new Error(resp.error_description || resp.error));
-          return;
-        }
-        cachedAccessToken = resp.access_token;
-        tokenExpiresAt = Date.now() + (Number(resp.expires_in) || 3600) * 1000;
-        resolve(cachedAccessToken);
-      },
-    });
+/**
+ * Checks if Google just redirected back with `#access_token=...` in the URL hash.
+ * If found, stores it in sessionStorage, cleans the URL hash, and returns the token.
+ */
+export function consumeGmailRedirectHash() {
+  const hash = window.location.hash;
+  if (!hash || (!hash.includes("access_token=") && !hash.includes("error="))) {
+    return { token: null, error: null };
+  }
 
-    tokenClient.requestAccessToken({ prompt: cachedAccessToken ? "" : "consent" });
-  });
+  const params = new URLSearchParams(hash.slice(1));
+  const error = params.get("error");
+  const token = params.get("access_token");
+  const expiresIn = Number(params.get("expires_in") || "3600");
+
+  // Always strip the sensitive token hash from the address bar immediately
+  window.history.replaceState({}, document.title, getRedirectUri());
+
+  if (error) {
+    return { token: null, error: params.get("error_description") || error };
+  }
+  if (token) {
+    sessionStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(EXPIRY_KEY, String(Date.now() + expiresIn * 1000));
+    return { token, error: null };
+  }
+  return { token: null, error: null };
+}
+
+/**
+ * Starts same-tab OAuth redirect to Google Sign-In.
+ * Requires `https://kasahema.github.io/pocket-insights/` in Authorized redirect URIs.
+ */
+export function startGmailRedirectAuth(clientId) {
+  if (!clientId) {
+    throw new Error("Enter your Google OAuth Web Client ID in Settings first.");
+  }
+
+  const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authUrl.searchParams.set("client_id", clientId);
+  authUrl.searchParams.set("redirect_uri", getRedirectUri());
+  authUrl.searchParams.set("response_type", "token");
+  authUrl.searchParams.set("scope", GMAIL_SCOPE);
+  authUrl.searchParams.set("include_granted_scopes", "true");
+  authUrl.searchParams.set("prompt", "select_account");
+
+  window.location.assign(authUrl.toString());
 }
 
 export async function fetchRecentGmailMessages(accessToken, maxResults = 25) {
@@ -49,6 +78,11 @@ export async function fetchRecentGmailMessages(accessToken, maxResults = 25) {
   const listResp = await fetch(listUrl.toString(), {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
+  if (listResp.status === 401) {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(EXPIRY_KEY);
+    throw new Error("Gmail session expired — tap Sync to sign in again.");
+  }
   if (!listResp.ok) {
     throw new Error(`Gmail API error (${listResp.status})`);
   }
