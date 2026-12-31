@@ -122,11 +122,20 @@ function normalizeGmailMessage(detail) {
 
 function extractPlainText(payload) {
   if (!payload) return "";
-  if (payload.body?.data) return decodeBase64Url(payload.body.data);
+  if (payload.mimeType === "text/plain" && payload.body?.data) {
+    return decodeBase64Url(payload.body.data);
+  }
+  let htmlFallback = "";
+  if (payload.mimeType === "text/html" && payload.body?.data) {
+    htmlFallback = stripHtml(decodeBase64Url(payload.body.data));
+  }
   if (Array.isArray(payload.parts)) {
     for (const part of payload.parts) {
       if (part.mimeType === "text/plain" && part.body?.data) {
         return decodeBase64Url(part.body.data);
+      }
+      if (!htmlFallback && part.mimeType === "text/html" && part.body?.data) {
+        htmlFallback = stripHtml(decodeBase64Url(part.body.data));
       }
       if (part.parts) {
         const nested = extractPlainText(part);
@@ -134,7 +143,21 @@ function extractPlainText(payload) {
       }
     }
   }
-  return "";
+  if (!htmlFallback && payload.body?.data) {
+    return stripHtml(decodeBase64Url(payload.body.data));
+  }
+  return htmlFallback;
+}
+
+function stripHtml(html) {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function decodeBase64Url(data) {

@@ -67,6 +67,11 @@ async function init() {
   } else if (oauthResult.token) {
     await syncGmailWithToken(oauthResult.token);
   }
+
+  // Auto-load MiniLM from local browser cache if previously enabled
+  if (await getSetting("minilm_enabled", false)) {
+    activateMiniLM(true);
+  }
 }
 
 function registerServiceWorker() {
@@ -417,23 +422,7 @@ function wireEvents() {
   });
 
   // Load on-device MiniLM (~23 MB)
-  document.getElementById("btn-load-minilm").addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    const status = document.getElementById("model-status");
-    btn.disabled = true;
-    status.textContent = "Downloading all-MiniLM-L6-v2 (~23 MB) into phone cache...";
-    try {
-      await loadMiniLM((pct) => {
-        status.textContent = `Loading MiniLM on-device... ${pct}%`;
-      });
-      status.textContent = "all-MiniLM-L6-v2 active on-device (cached in phone storage).";
-      btn.textContent = "MiniLM Active On-Device";
-      showToast("MiniLM embedding model ready on-device");
-    } catch (err) {
-      btn.disabled = false;
-      status.textContent = `Could not load MiniLM (${err.message}). Local vectorizer still active.`;
-    }
-  });
+  document.getElementById("btn-load-minilm").addEventListener("click", () => activateMiniLM(false));
 
   // Save Gmail Client ID & Sync
   document.getElementById("btn-save-client-id").addEventListener("click", async () => {
@@ -481,6 +470,29 @@ function wireEvents() {
     await refreshUI();
     showToast("Local phone database cleared");
   });
+}
+
+async function activateMiniLM(isAuto = false) {
+  const btn = document.getElementById("btn-load-minilm");
+  const status = document.getElementById("model-status");
+  btn.disabled = true;
+  status.textContent = isAuto
+    ? "Restoring all-MiniLM-L6-v2 from phone cache..."
+    : "Downloading all-MiniLM-L6-v2 (~23 MB) into phone cache...";
+  try {
+    await loadMiniLM((pct) => {
+      status.textContent = isAuto
+        ? `Restoring MiniLM from cache... ${pct}%`
+        : `Loading MiniLM on-device... ${pct}%`;
+    });
+    await setSetting("minilm_enabled", true);
+    status.textContent = "all-MiniLM-L6-v2 active on-device (auto-loads from phone cache).";
+    btn.textContent = "MiniLM Active On-Device";
+    if (!isAuto) showToast("MiniLM ready — will auto-load on start");
+  } catch (err) {
+    btn.disabled = false;
+    status.textContent = `Could not load MiniLM (${err.message}). Local vectorizer still active.`;
+  }
 }
 
 // MARK: - Helpers
