@@ -1,0 +1,18 @@
+{
+  "name": "PocketInsights",
+  "short_name": "PocketInsights",
+  "description": "100% phone-local UPI/bank spending insights and actionable Gmail items.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F5F6F8",
+  "theme_color": "#0F766E",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
